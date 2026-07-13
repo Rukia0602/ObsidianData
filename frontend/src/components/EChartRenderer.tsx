@@ -3,14 +3,27 @@
  * 支持10种图表：柱状图、折线图、面积图、饼图、散点图、直方图、热力图、箱线图、雷达图、漏斗图
  * 暗色主题、tooltip悬浮、图例可点击切换、数据缩放
  */
-import { useMemo, forwardRef, useImperativeHandle, useRef, useEffect } from 'react';
+import { useCallback, useMemo, forwardRef, useImperativeHandle, useRef, useEffect } from 'react';
 import ReactECharts from 'echarts-for-react';
 import echarts from '@/lib/echartsCore';
 import type { ChartSeriesPayload } from '@/lib/api';
 import type { ChartConfig, RawDataRow } from '@/store/useAppStore';
 
-// ECharts 类型过于严格，用 any 简化
-type EChartsOption = any;
+type ComponentOption = Record<string, unknown>;
+interface AxisOption extends ComponentOption {
+  axisLabel?: ComponentOption;
+}
+
+interface EChartsOption extends Record<string, unknown> {
+  tooltip?: ComponentOption;
+  xAxis?: AxisOption;
+  yAxis?: AxisOption;
+  grid?: ComponentOption;
+}
+
+interface TooltipParams {
+  value: Array<string | number>;
+}
 
 // ObsidianData v2 配色：accent, info, success, secondary, warning, error
 const DEFAULT_PALETTE = [
@@ -19,15 +32,18 @@ const DEFAULT_PALETTE = [
 
 export interface EChartRendererHandle {
   exportImage: (filename?: string) => boolean;
+  getDataUrl: () => string | null;
 }
 
 interface Props {
   data: RawDataRow[];
   config: ChartConfig;
   height?: number;
-  onEvents?: Record<string, (params: any) => void>;
+  onEvents?: Record<string, (params: unknown) => void>;
   serverSeries?: ChartSeriesPayload | null;
   serverLoading?: boolean;
+  serverError?: string | null;
+  serverManaged?: boolean;
 }
 
 /** 按x列聚合数据，支持排序 */
@@ -40,7 +56,7 @@ function aggregate(data: RawDataRow[], xCol: string, yCol: string, aggfunc: stri
     if (!groups.has(x)) groups.set(x, []);
     if (!isNaN(y)) groups.get(x)!.push(y);
   }
-  let entries: [string, number][] = [];
+  const entries: [string, number][] = [];
   for (const [key, vals] of groups) {
     let val: number;
     switch (aggfunc) {
@@ -86,15 +102,45 @@ function pearsonCorrelation(data: RawDataRow[], col1: string, col2: string): num
 }
 
 const EChartRenderer = forwardRef<EChartRendererHandle, Props>(function EChartRenderer(
-  { data, config, height = 380, onEvents, serverSeries, serverLoading },
+  {
+    data,
+    config,
+    height = 380,
+    onEvents,
+    serverSeries,
+    serverLoading,
+    serverError,
+    serverManaged = false,
+  },
   ref,
 ) {
   const chartRef = useRef<ReactECharts>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const { option, emptyReason } = useMemo(() => {
     if (serverSeries?.ready) return buildOptionFromServer(serverSeries, config);
+    if (serverManaged) return { option: {}, emptyReason: '等待服务端图表数据' };
     return buildOption(data, config);
-  }, [data, config, serverSeries]);
+  }, [data, config, serverManaged, serverSeries]);
+  const renderToken = useMemo(
+    () => ({ option, emptyReason, serverError, serverLoading }),
+    [emptyReason, option, serverError, serverLoading],
+  );
+  const finishedRenderTokenRef = useRef<object | null>(null);
+
+  const handleFinished = useCallback((params: unknown) => {
+    finishedRenderTokenRef.current = renderToken;
+    onEvents?.finished?.(params);
+  }, [onEvents, renderToken]);
+
+  const chartEvents = useMemo(
+    () => ({ ...onEvents, finished: handleFinished }),
+    [handleFinished, onEvents],
+  );
+
+  const getReadyChartInstance = useCallback(() => {
+    if (finishedRenderTokenRef.current !== renderToken) return null;
+    return chartRef.current?.getEchartsInstance() ?? null;
+  }, [renderToken]);
 
   useEffect(() => {
     const el = containerRef.current;
@@ -109,7 +155,7 @@ const EChartRenderer = forwardRef<EChartRendererHandle, Props>(function EChartRe
 
   useImperativeHandle(ref, () => ({
     exportImage(filename = 'chart') {
-      const instance = chartRef.current?.getEchartsInstance();
+      const instance = getReadyChartInstance();
       if (!instance) return false;
       const url = instance.getDataURL({ type: 'png', pixelRatio: 2, backgroundColor: '#0B0C0F' });
       const link = document.createElement('a');
@@ -118,7 +164,16 @@ const EChartRenderer = forwardRef<EChartRendererHandle, Props>(function EChartRe
       link.click();
       return true;
     },
-  }), []);
+    getDataUrl() {
+      const instance = getReadyChartInstance();
+      if (!instance) return null;
+      return instance.getDataURL({
+        type: 'png',
+        pixelRatio: 2,
+        backgroundColor: '#0B0C0F',
+      });
+    },
+  }), [getReadyChartInstance]);
 
   if (serverLoading) {
     return (
@@ -128,6 +183,18 @@ const EChartRenderer = forwardRef<EChartRendererHandle, Props>(function EChartRe
       >
         <div className="w-6 h-6 rounded-full border-2 border-subtle border-t-accent animate-spin" />
         <p className="text-sm text-secondary">图表数据加载中…</p>
+      </div>
+    );
+  }
+
+  if (serverError) {
+    return (
+      <div
+        className="flex items-center justify-center rounded-xl border border-error/25 bg-error-subtle px-6 text-center"
+        style={{ height: `${height}px` }}
+        role="alert"
+      >
+        <p className="text-sm text-error">{serverError}</p>
       </div>
     );
   }
@@ -153,7 +220,7 @@ const EChartRenderer = forwardRef<EChartRendererHandle, Props>(function EChartRe
         option={option}
         style={{ height: `${height}px`, width: '100%' }}
         opts={{ renderer: 'canvas' }}
-        onEvents={onEvents}
+        onEvents={chartEvents}
         notMerge={true}
         lazyUpdate={true}
       />
@@ -212,7 +279,7 @@ function buildBaseOption(config: ChartConfig, catCount: number): EChartsOption {
 
 function buildOptionFromServer(series: ChartSeriesPayload, config: ChartConfig): { option: EChartsOption; emptyReason?: string } {
   const palette = config.palette?.length ? config.palette : DEFAULT_PALETTE;
-  const { type, stacked, smooth, show_tooltip } = config;
+  const { type, stacked, smooth } = config;
 
   if (type === 'pie' && series.pie_data) {
     const baseOption = buildBaseOption(config, series.pie_data.length);
@@ -236,7 +303,7 @@ function buildOptionFromServer(series: ChartSeriesPayload, config: ChartConfig):
     const baseOption = buildBaseOption(config, 0);
     return { option: {
       ...baseOption,
-      tooltip: { ...baseOption.tooltip, trigger: 'item', formatter: (p: any) => `(${p.value[0]}, ${p.value[1]})` },
+      tooltip: { ...baseOption.tooltip, trigger: 'item', formatter: (p: TooltipParams) => `(${p.value[0]}, ${p.value[1]})` },
       xAxis: { ...baseOption.xAxis, type: 'value', name: series.x_name, nameTextStyle: { color: '#A4AAB4' } },
       yAxis: { ...baseOption.yAxis, name: series.y_name, nameTextStyle: { color: '#A4AAB4' } },
       series: [{
@@ -267,7 +334,7 @@ function buildOptionFromServer(series: ChartSeriesPayload, config: ChartConfig):
     const baseOption = buildBaseOption(config, series.labels.length);
     return { option: {
       ...baseOption,
-      tooltip: { ...baseOption.tooltip, formatter: (p: any) => `${series.labels![p.value[1]]} × ${series.labels![p.value[0]]}<br/>相关系数: <b>${p.value[2]}</b>` },
+      tooltip: { ...baseOption.tooltip, formatter: (p: TooltipParams) => `${series.labels![Number(p.value[1])]} × ${series.labels![Number(p.value[0])]}<br/>相关系数: <b>${p.value[2]}</b>` },
       grid: { ...baseOption.grid, bottom: '20%' },
       xAxis: { type: 'category', data: series.labels, axisLabel: { color: '#A4AAB4', rotate: 45 }, splitArea: { show: true } },
       yAxis: { type: 'category', data: series.labels, axisLabel: { color: '#A4AAB4' }, splitArea: { show: true } },
@@ -389,7 +456,7 @@ function buildOptionFromServer(series: ChartSeriesPayload, config: ChartConfig):
       };
     });
 
-    return { option: { ...baseOption, xAxis: { ...(baseOption.xAxis as any), data: series.x }, series: chartSeries } };
+    return { option: { ...baseOption, xAxis: { ...baseOption.xAxis, data: series.x }, series: chartSeries } };
   }
 
   return { option: {}, emptyReason: series.reason || '图表数据不可用' };
@@ -474,7 +541,7 @@ function buildOption(data: RawDataRow[], config: ChartConfig): { option: ECharts
   switch (type) {
     case 'bar': {
       const series = y_cols.map((ycol, i) => {
-        const { x, y } = aggregate(data, x_col, ycol, aggfunc, sort_by);
+        const { y } = aggregate(data, x_col, ycol, aggfunc, sort_by);
         const baseColor = palette[i % palette.length];
         // 生成渐变色
         const lighterColor = baseColor + 'CC'; // 80%不透明度
@@ -511,13 +578,13 @@ function buildOption(data: RawDataRow[], config: ChartConfig): { option: ECharts
         };
       });
       const { x } = aggregate(data, x_col, y_cols[0] || '', aggfunc, sort_by);
-      return { option: { ...baseOption, xAxis: { ...(baseOption.xAxis as any), data: x }, series } };
+      return { option: { ...baseOption, xAxis: { ...baseOption.xAxis, data: x }, series } };
     }
 
     case 'line':
     case 'area': {
       const series = y_cols.map((ycol, i) => {
-        const { x, y } = aggregate(data, x_col, ycol, aggfunc, sort_by);
+        const { y } = aggregate(data, x_col, ycol, aggfunc, sort_by);
         const color = palette[i % palette.length];
         return {
           name: ycol,
@@ -548,7 +615,7 @@ function buildOption(data: RawDataRow[], config: ChartConfig): { option: ECharts
         };
       });
       const { x } = aggregate(data, x_col, y_cols[0] || '', aggfunc, sort_by);
-      return { option: { ...baseOption, xAxis: { ...(baseOption.xAxis as any), data: x }, series } };
+      return { option: { ...baseOption, xAxis: { ...baseOption.xAxis, data: x }, series } };
     }
 
     case 'pie': {
@@ -588,7 +655,7 @@ function buildOption(data: RawDataRow[], config: ChartConfig): { option: ECharts
         .filter(p => !isNaN(p[0]) && !isNaN(p[1]));
       return { option: {
         ...baseOption,
-        tooltip: { ...baseOption.tooltip, trigger: 'item', formatter: (p: any) => `(${p.value[0]}, ${p.value[1]})` },
+        tooltip: { ...baseOption.tooltip, trigger: 'item', formatter: (p: TooltipParams) => `(${p.value[0]}, ${p.value[1]})` },
         xAxis: { ...baseOption.xAxis, type: 'value', name: xcol, nameTextStyle: { color: '#A4AAB4' } },
         yAxis: { ...baseOption.yAxis, name: ycol, nameTextStyle: { color: '#A4AAB4' } },
         series: [{
@@ -650,7 +717,7 @@ function buildOption(data: RawDataRow[], config: ChartConfig): { option: ECharts
       }
       return { option: {
         ...baseOption,
-        tooltip: { ...baseOption.tooltip, formatter: (p: any) => `${labels[p.value[1]]} × ${labels[p.value[0]]}<br/>相关系数: <b>${p.value[2]}</b>` },
+        tooltip: { ...baseOption.tooltip, formatter: (p: TooltipParams) => `${labels[Number(p.value[1])]} × ${labels[Number(p.value[0])]}<br/>相关系数: <b>${p.value[2]}</b>` },
         grid: { ...baseOption.grid, bottom: '20%' },
         xAxis: { type: 'category', data: labels, axisLabel: { color: '#A4AAB4', rotate: 45 }, splitArea: { show: true } },
         yAxis: { type: 'category', data: labels, axisLabel: { color: '#A4AAB4' }, splitArea: { show: true } },

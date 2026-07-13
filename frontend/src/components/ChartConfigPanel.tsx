@@ -2,7 +2,7 @@
  * 图表配置面板
  * 类型切换(9种) + X/Y轴选择 + 聚合方式 + 标题/颜色/图例/堆叠/平滑
  */
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import { BarChart3, LineChart, PieChart, ScatterChart, Grid3x3, Box, Radar, AreaChart, Filter, Settings2 } from 'lucide-react';
 import type { ChartConfig, ChartType, ColumnTypes } from '@/store/useAppStore';
 import { cn } from '@/lib/utils';
@@ -34,11 +34,14 @@ interface Props {
   onChange: (config: ChartConfig) => void;
 }
 
+type BooleanChartConfigKey = 'show_legend' | 'show_tooltip' | 'show_x_labels' | 'stacked' | 'smooth';
+
 export default function ChartConfigPanel({ columns, columnTypes, config, onChange }: Props) {
   const numericCols = columns.filter(c => columnTypes[c] === 'numeric');
   const [showAdvanced, setShowAdvanced] = useState(false);
 
   const update = (patch: Partial<ChartConfig>) => onChange({ ...config, ...patch });
+  const toggleBoolean = (key: BooleanChartConfigKey) => update({ [key]: !config[key] });
 
   const toggleYCol = (col: string) => {
     const y_cols = config.y_cols.includes(col)
@@ -91,7 +94,7 @@ export default function ChartConfigPanel({ columns, columnTypes, config, onChang
           <label className="label-section block mb-1.5">聚合方式</label>
           <select
             value={config.aggfunc}
-            onChange={e => update({ aggfunc: e.target.value as any })}
+            onChange={e => update({ aggfunc: e.target.value as ChartConfig['aggfunc'] })}
             className="w-full bg-surface-1 border border-line rounded-lg px-3 py-2 text-sm text-primary"
           >
             <option value="sum">求和</option>
@@ -208,7 +211,7 @@ export default function ChartConfigPanel({ columns, columnTypes, config, onChang
             ] as const).map(opt => (
               <button
                 key={opt.key}
-                onClick={() => update({ [opt.key]: !config[opt.key] } as any)}
+                onClick={() => toggleBoolean(opt.key)}
                 className={cn(
                   'flex items-center justify-between px-3 py-1.5 rounded-md text-xs transition-all',
                   config[opt.key] ? 'bg-success-subtle text-success border border-success/25' : 'bg-surface-2 text-tertiary'

@@ -1,49 +1,48 @@
+import { upload } from '@vercel/blob/client';
 import type {
   ActionPlan,
   AiAnalysis,
-  ChartData,
-  ChartsMeta,
   ColumnTypes,
   Dataset,
   FileInfo,
   Insights,
   RawDataRow,
 } from '@/store/useAppStore';
+import { ApiClient, ApiError } from '@/lib/apiClient';
 
-interface ApiResponse {
+export const MAX_UPLOAD_SIZE_BYTES = 10 * 1024 * 1024;
+const ALLOWED_FILE_EXTENSIONS = ['.csv', '.xlsx', '.xls'];
+
+export interface ApiResponse {
   success: boolean;
+  code?: string;
   error?: string;
-}
-
-async function request<T>(path: string, options?: RequestInit): Promise<T> {
-  const res = await fetch(path, options);
-  return res.json() as Promise<T>;
 }
 
 export type UploadResponse = ApiResponse & FileInfo;
 
-export type ChartResponse = ApiResponse & {
-  charts?: ChartData;
-  charts_meta?: ChartsMeta;
-  insights?: Insights;
-};
-
-export type AnalyzeResponse = ApiResponse & {
-  analysis?: AiAnalysis;
+export type CreateUploadResponse = ApiResponse & {
+  dataset_id: string;
+  pathname: string;
 };
 
 export type ProcessResponse = ApiResponse & {
   file_info?: FileInfo;
-  charts?: ChartData;
-  charts_meta?: ChartsMeta;
   insights?: Insights;
   analysis?: AiAnalysis;
+  actions?: ActionPlan[];
 };
 
-export type SampleResponse = ApiResponse & Partial<FileInfo> & {
-  charts?: ChartData;
-  charts_meta?: ChartsMeta;
+export type SampleResponse = ApiResponse & FileInfo;
+
+export type DatasetListResponse = ApiResponse & { datasets: Dataset[] };
+
+export type DatasetDetailResponse = ApiResponse & {
+  file_info: FileInfo;
   insights?: Insights;
+  analysis?: AiAnalysis;
+  actions?: ActionPlan[];
+  layout?: DashboardLayout | null;
 };
 
 export type RawDataResponse = ApiResponse & {
@@ -107,82 +106,130 @@ export type PivotResponse = ApiResponse & {
   data?: RawDataRow[];
 };
 
-export type CalculateResponse = ApiResponse & {
-  columns?: string[];
-  column_types?: ColumnTypes;
-  row_count?: number;
-  truncated?: boolean;
-  data?: RawDataRow[];
+export type CalculateResponse = PivotResponse & { column_types?: ColumnTypes };
+export type ActionsResponse = ApiResponse & { actions?: ActionPlan[] };
+export type StepUpdateResponse = ApiResponse & { action: ActionPlan };
+
+export interface DashboardLayout {
+  schema_version: number;
+  revision: number;
+  charts: unknown[];
+}
+
+export type LayoutResponse = ApiResponse & { layout: DashboardLayout | null };
+
+export interface CompareDatasetsInput {
+  dataset_ids: string[];
+  category_col: string;
+  value_col: string;
+  aggregation: 'sum' | 'mean' | 'count' | 'min' | 'max';
+}
+
+export type CompareDatasetsResponse = ApiResponse & {
+  categories: string[];
+  series: { name: string; data: number[] }[];
 };
 
-export type MultiUploadResponse = ApiResponse & {
-  datasets?: Dataset[];
-};
+function jsonBody(body: unknown): RequestInit {
+  return { body: JSON.stringify(body), headers: { 'Content-Type': 'application/json' } };
+}
 
-export type StepToggleResponse = ApiResponse & {
-  action?: ActionPlan;
-};
+function encodeQuery(values?: Record<string, string | number | undefined>) {
+  const params = new URLSearchParams();
+  Object.entries(values ?? {}).forEach(([key, value]) => {
+    if (value !== undefined) params.set(key, String(value));
+  });
+  const query = params.toString();
+  return query ? `?${query}` : '';
+}
 
-export type ActionsResponse = ApiResponse & {
-  actions?: ActionPlan[];
-};
+function validateUpload(file: File) {
+  const lowerName = file.name.toLowerCase();
+  if (!ALLOWED_FILE_EXTENSIONS.some((extension) => lowerName.endsWith(extension))) {
+    throw new ApiError('仅支持 CSV、XLSX、XLS 文件', 422, 'UNSUPPORTED_FILE_TYPE');
+  }
+  if (file.size > MAX_UPLOAD_SIZE_BYTES) {
+    throw new ApiError('文件大小不能超过 10MB', 413, 'FILE_TOO_LARGE');
+  }
+}
 
-export async function uploadFile(file: File) {
-  const formData = new FormData();
-  formData.append('file', file);
-  return request<UploadResponse>('/api/upload', {
+export async function createUpload(client: ApiClient, file: File) {
+  validateUpload(file);
+  return client.request<CreateUploadResponse>('/api/datasets/uploads', {
     method: 'POST',
-    body: formData,
+    ...jsonBody({
+      file_name: file.name,
+      file_size: file.size,
+      content_type: file.type || 'application/octet-stream',
+    }),
   });
 }
 
-export async function generateChart(fileId: string) {
-  return request<ChartResponse>('/api/chart', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ file_id: fileId }),
-  });
+export async function finalizeUpload(client: ApiClient, datasetId: string, blob: { url: string; pathname: string }) {
+  return client.request<UploadResponse>(
+    `/api/datasets/${encodeURIComponent(datasetId)}/finalize`,
+    { method: 'POST', ...jsonBody(blob) },
+  );
 }
 
-export async function analyzeData(fileId: string) {
-  return request<AnalyzeResponse>('/api/analyze', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ file_id: fileId }),
+export async function uploadFile(client: ApiClient, file: File) {
+  const pending = await createUpload(client, file);
+  const authHeaders = await client.getAuthorizationHeaders();
+  const blob = await upload(pending.pathname, file, {
+    access: 'private',
+    handleUploadUrl: '/api/blob-upload',
+    clientPayload: JSON.stringify({ datasetId: pending.dataset_id }),
+    contentType: file.type || undefined,
+    headers: authHeaders,
   });
+  return finalizeUpload(client, pending.dataset_id, { url: blob.url, pathname: blob.pathname });
 }
 
-export async function processData(fileId: string) {
-  return request<ProcessResponse>('/api/process', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ file_id: fileId }),
-  });
+export async function createSampleDataset(client: ApiClient) {
+  return client.request<SampleResponse>('/api/datasets/sample', { method: 'POST' });
 }
 
-export async function loadSample() {
-  return request<SampleResponse>('/api/sample');
+export async function processData(client: ApiClient, datasetId: string) {
+  return client.request<ProcessResponse>(
+    `/api/datasets/${encodeURIComponent(datasetId)}/process`,
+    { method: 'POST' },
+  );
+}
+
+export async function listDatasets(client: ApiClient) {
+  return client.request<DatasetListResponse>('/api/datasets');
+}
+
+export async function fetchDataset(client: ApiClient, datasetId: string) {
+  return client.request<DatasetDetailResponse>(`/api/datasets/${encodeURIComponent(datasetId)}`);
+}
+
+export async function deleteDataset(client: ApiClient, datasetId: string) {
+  return client.request<ApiResponse>(`/api/datasets/${encodeURIComponent(datasetId)}`, {
+    method: 'DELETE',
+  });
 }
 
 export async function fetchRawData(
-  fileId: string,
-  opts?: { offset?: number; limit?: number; sort_col?: string; sort_dir?: string },
+  client: ApiClient,
+  datasetId: string,
+  options?: { offset?: number; limit?: number; sort_col?: string; sort_dir?: string },
 ) {
-  const params = new URLSearchParams();
-  if (opts?.offset != null) params.set('offset', String(opts.offset));
-  if (opts?.limit != null) params.set('limit', String(opts.limit));
-  if (opts?.sort_col) params.set('sort_col', opts.sort_col);
-  if (opts?.sort_dir) params.set('sort_dir', opts.sort_dir);
-  const qs = params.toString();
-  return request<RawDataResponse>(`/api/data/${fileId}${qs ? `?${qs}` : ''}`);
+  const query = encodeQuery(options);
+  return client.request<RawDataResponse>(
+    `/api/datasets/${encodeURIComponent(datasetId)}/data${query}`,
+  );
 }
 
-export async function fetchFilterMeta(fileId: string) {
-  return request<FilterMetaResponse>(`/api/data/${fileId}/filter-meta`);
+export async function fetchFilterMeta(client: ApiClient, datasetId: string) {
+  return client.request<FilterMetaResponse>(
+    `/api/datasets/${encodeURIComponent(datasetId)}/filter-meta`,
+  );
 }
 
 export async function filterData(
-  fileId: string,
+  client: ApiClient,
+  datasetId: string,
   body: {
     filters: Record<string, unknown>;
     offset?: number;
@@ -191,65 +238,73 @@ export async function filterData(
     sort_dir?: string;
   },
 ) {
-  return request<FilterDataResponse>(`/api/data/${fileId}/filter`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  });
+  return client.request<FilterDataResponse>(
+    `/api/datasets/${encodeURIComponent(datasetId)}/filter`,
+    { method: 'POST', ...jsonBody(body) },
+  );
 }
 
-export async function fetchChartSeries(
-  fileId: string,
-  body: Record<string, unknown>,
+export async function fetchChartSeries(client: ApiClient, datasetId: string, body: Record<string, unknown>) {
+  return client.request<ChartSeriesResponse>(
+    `/api/datasets/${encodeURIComponent(datasetId)}/chart-series`,
+    { method: 'POST', ...jsonBody(body) },
+  );
+}
+
+export async function pivotData(client: ApiClient, datasetId: string, config: Record<string, string>) {
+  return client.request<PivotResponse>(
+    `/api/datasets/${encodeURIComponent(datasetId)}/pivot`,
+    { method: 'POST', ...jsonBody(config) },
+  );
+}
+
+export async function calculateColumn(client: ApiClient, datasetId: string, config: { name: string; formula: string }) {
+  return client.request<CalculateResponse>(
+    `/api/datasets/${encodeURIComponent(datasetId)}/calculate`,
+    { method: 'POST', ...jsonBody(config) },
+  );
+}
+
+export async function fetchActions(client: ApiClient, datasetId: string) {
+  return client.request<ActionsResponse>(
+    `/api/datasets/${encodeURIComponent(datasetId)}/actions`,
+  );
+}
+
+export async function updateActionStep(
+  client: ApiClient,
+  datasetId: string,
+  actionId: string,
+  stepIndex: number,
+  completed: boolean,
+  revision: number,
 ) {
-  return request<ChartSeriesResponse>(`/api/data/${fileId}/chart-series`, {
+  return client.request<StepUpdateResponse>(
+    `/api/datasets/${encodeURIComponent(datasetId)}/actions/${encodeURIComponent(actionId)}/steps/${stepIndex}`,
+    { method: 'PATCH', ...jsonBody({ completed, revision }) },
+  );
+}
+
+export async function fetchLayout(client: ApiClient, datasetId: string) {
+  return client.request<LayoutResponse>(
+    `/api/datasets/${encodeURIComponent(datasetId)}/layout`,
+  );
+}
+
+export async function saveLayout(client: ApiClient, datasetId: string, layout: DashboardLayout) {
+  return client.request<LayoutResponse>(
+    `/api/datasets/${encodeURIComponent(datasetId)}/layout`,
+    { method: 'PUT', ...jsonBody(layout) },
+  );
+}
+
+export async function compareDatasets(client: ApiClient, input: CompareDatasetsInput) {
+  return client.request<CompareDatasetsResponse>('/api/datasets/compare', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
+    ...jsonBody(input),
   });
 }
 
-export async function pivotData(fileId: string, config: Record<string, string>) {
-  return request<PivotResponse>(`/api/data/${fileId}/pivot`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(config),
-  });
-}
-
-export async function calculateColumn(fileId: string, config: { name: string; formula: string }) {
-  return request<CalculateResponse>(`/api/data/${fileId}/calculate`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(config),
-  });
-}
-
-export async function multiUpload(files: FileList) {
-  const formData = new FormData();
-  Array.from(files).forEach(f => formData.append('files', f));
-  return request<MultiUploadResponse>('/api/multi-upload', {
-    method: 'POST',
-    body: formData,
-  });
-}
-
-export async function syncActionPlans(fileId: string, plans: ActionPlan[]) {
-  return request<ActionsResponse>('/api/actions/bulk', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ session_id: fileId, actions: plans }),
-  });
-}
-
-export async function fetchActions(fileId: string) {
-  return request<ActionsResponse>(`/api/actions?session_id=${encodeURIComponent(fileId)}`);
-}
-
-export async function toggleActionStep(actionId: string, sessionId: string, stepIndex: number) {
-  return request<StepToggleResponse>(`/api/actions/${actionId}/step`, {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ session_id: sessionId, step_index: stepIndex }),
-  });
+export async function healthCheck(client: ApiClient) {
+  return client.request<ApiResponse>('/api/health', {}, false);
 }

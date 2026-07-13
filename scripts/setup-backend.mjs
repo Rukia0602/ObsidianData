@@ -8,7 +8,7 @@ const backendDir = path.join(rootDir, 'backend');
 const venvDir = path.join(backendDir, '.venv');
 const isWin = process.platform === 'win32';
 const pythonCmd = isWin ? 'python' : 'python3';
-const minPython = [3, 10];
+const minPython = [3, 12];
 
 function run(cmd, args, cwd) {
   const result = spawnSync(cmd, args, { cwd, stdio: 'inherit', shell: isWin });
@@ -111,7 +111,7 @@ if (!pipInstallWithMirrors('Upgrading pip', ['--upgrade', 'pip', 'setuptools', '
   process.exit(1);
 }
 
-if (!pipInstallWithMirrors('Installing Python dependencies', ['-r', 'requirements.txt'])) {
+if (!pipInstallWithMirrors('Installing Python dependencies', ['-e', '.[dev]'])) {
   console.error('[setup] pip install failed. Try:');
   console.error('  1. Delete backend/.venv');
   console.error('  2. Run: FORCE_VENV=1 bun run setup:backend');

@@ -16,6 +16,7 @@ bun-debug.log*
 *.tsbuildinfo
 frontend/.vite/
 frontend/dist/
+frontend/.output/
 dist/
 build/
 out/
@@ -55,6 +56,8 @@ backend/actions.json
 .env
 .env.*
 !.env.example
+.env.local
+.env.*.local
 *.pem
 *.key
 
@@ -91,7 +94,7 @@ CLAUDE.md
 # ----- Legacy script output -----
 /charts/
 
-# ----- Local test data (keep root data.csv as built-in sample) -----
+# ----- Local test data -----
 testdata/*
 !testdata/README.md
 
@@ -101,3 +104,4 @@ testdata/*
 *.temp
 .cache/
 .omo/
+.vercel/

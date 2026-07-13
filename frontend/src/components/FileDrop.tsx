@@ -2,16 +2,19 @@ import { useState, useCallback, useRef, useEffect } from 'react';
 import { Upload, FileText, CheckCircle2, Table, AlertCircle } from 'lucide-react';
 import Papa from 'papaparse';
 import { useAppStore } from '@/store/useAppStore';
-import { uploadFile } from '@/lib/api';
+import { MAX_UPLOAD_SIZE_BYTES, uploadFile } from '@/lib/api';
+import { clearActiveSession } from '@/lib/sessionStorage';
 import { formatBytes, formatNumber } from '@/lib/utils';
+import { useApiClient } from '@/auth/apiContext';
 
 export default function FileDrop() {
+  const apiClient = useApiClient();
   const [dragging, setDragging] = useState(false);
   const [previewData, setPreviewData] = useState<{ columns: string[]; rows: string[][] } | null>(null);
   const [uploading, setUploading] = useState(false);
   const uploadIdRef = useRef(0);
   const fileRef = useRef<HTMLInputElement>(null);
-  const { file, fileInfo, setFile, setFileInfo, setError, error } = useAppStore();
+  const { file, fileInfo, reset, setFile, setFileInfo, setError, error } = useAppStore();
 
   useEffect(() => () => { uploadIdRef.current += 1; }, []);
 
@@ -21,33 +24,46 @@ export default function FileDrop() {
       setError('仅支持 CSV、xlsx、xls 文件格式');
       return;
     }
-    if (f.size > 10 * 1024 * 1024) {
+    if (f.size > MAX_UPLOAD_SIZE_BYTES) {
       setError('文件大小不能超过 10MB');
       return;
     }
-    setError(null);
+
+    clearActiveSession();
+    reset();
     setFile(f);
     setUploading(true);
     setPreviewData(null);
     const currentUploadId = ++uploadIdRef.current;
 
     try {
-      const data = await uploadFile(f);
+      const data = await uploadFile(apiClient, f);
       if (uploadIdRef.current !== currentUploadId) return;
       if (data.success) {
         setFileInfo(data);
-        // xlsx/xls: 用后端返回的 preview_rows 生成预览
-        if (!f.name.toLowerCase().endsWith('.csv') && data.preview_rows) {
+        if (f.name.toLowerCase().endsWith('.csv')) {
+          Papa.parse(f, {
+            header: false,
+            preview: 10,
+            complete: (results) => {
+              if (uploadIdRef.current === currentUploadId && results.data.length > 0) {
+                const columns = results.data[0] as string[];
+                const rows = results.data.slice(1) as string[][];
+                setPreviewData({ columns, rows });
+              }
+            },
+          });
+        } else if (data.preview_rows) {
           setPreviewData({ columns: data.columns, rows: data.preview_rows as unknown as string[][] });
         }
       } else {
+        setFile(null);
         setError(data.error || '上传失败');
-        setFile(null);
       }
-    } catch {
+    } catch (uploadError) {
       if (uploadIdRef.current === currentUploadId) {
-        setError('网络请求失败');
         setFile(null);
+        setError(uploadError instanceof Error ? uploadError.message : '上传失败');
       }
     } finally {
       if (uploadIdRef.current === currentUploadId) {
@@ -55,21 +71,7 @@ export default function FileDrop() {
       }
     }
 
-    // CSV 文件前端解析预览（独立于上传，避免竞态）
-    if (f.name.toLowerCase().endsWith('.csv')) {
-      Papa.parse(f, {
-        header: false,
-        preview: 10,
-        complete: (results) => {
-          if (uploadIdRef.current === currentUploadId && results.data.length > 0) {
-            const columns = results.data[0] as string[];
-            const rows = results.data.slice(1) as string[][];
-            setPreviewData({ columns, rows });
-          }
-        },
-      });
-    }
-  }, [setFile, setFileInfo, setError]);
+  }, [apiClient, reset, setFile, setFileInfo, setError]);
 
   const handleDrop = useCallback((e: React.DragEvent) => {
     e.preventDefault();

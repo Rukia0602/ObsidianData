@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { ListChecks, Calendar, User, Target, Check, Plus, ChevronRight, Clock, AlertCircle } from 'lucide-react';
-import { toggleActionStep } from '@/lib/api';
+import { updateActionStep } from '@/lib/api';
 import { useAppStore, type ActionPlan } from '@/store/useAppStore';
+import { useApiClient } from '@/auth/apiContext';
 
 const categoryConfig: Record<string, { border: string; badge: string; iconBg: string; label: string }> = {
   risk: { border: 'border-l-error', badge: 'bg-error-subtle text-error border-error/25', iconBg: 'bg-error-subtle', label: '风险应对' },
@@ -24,27 +25,27 @@ function ActionCard({
   expanded: boolean;
   onToggleExpand: () => void;
 }) {
+  const apiClient = useApiClient();
   const [syncing, setSyncing] = useState(false);
-  const { fileInfo, updateAction } = useAppStore();
+  const { fileInfo, updateAction, setError } = useAppStore();
   const cfg = categoryConfig[action.category] || categoryConfig.monitoring;
   const sts = statusStyles[action.status] || statusStyles.pending;
 
   const toggleStep = async (index: number) => {
     if (syncing) return;
 
-    const prev = {
-      steps: [...action.steps],
-      progress: action.progress,
-      status: action.status,
-      updated_at: action.updated_at,
-    };
+    const previous = { ...action, steps: action.steps.map(step => ({ ...step })) };
+    const target = action.steps[index];
+    if (!target) {
+      setError('行动步骤不存在，请刷新后重试');
+      return;
+    }
 
     const steps = action.steps.map((step, i) => {
       if (i !== index) return step;
-      const label = step.startsWith('✓') ? step.slice(1) : step;
-      return step.startsWith('✓') ? label : `✓${label}`;
+      return { ...step, completed: !step.completed };
     });
-    const doneCount = steps.filter((s) => s.startsWith('✓')).length;
+    const doneCount = steps.filter(step => step.completed).length;
     const progress = steps.length > 0 ? Math.round((doneCount / steps.length) * 100) : 0;
     const status: ActionPlan['status'] =
       progress === 100 ? 'completed' : doneCount > 0 ? 'in_progress' : 'pending';
@@ -57,18 +58,27 @@ function ActionCard({
     });
 
     const sessionId = fileInfo?.file_id;
-    if (!sessionId) return;
+    if (!sessionId) {
+      updateAction(action.id, previous);
+      setError('数据集上下文已失效，请重新打开分析记录');
+      return;
+    }
 
     setSyncing(true);
     try {
-      const res = await toggleActionStep(action.id, sessionId, index);
-      if (res.success && res.action) {
-        updateAction(action.id, res.action);
-      } else {
-        updateAction(action.id, prev);
-      }
-    } catch {
-      updateAction(action.id, prev);
+      const response = await updateActionStep(
+        apiClient,
+        sessionId,
+        action.id,
+        index,
+        !target.completed,
+        action.revision,
+      );
+      updateAction(action.id, response.action);
+      setError(null);
+    } catch (caught) {
+      updateAction(action.id, previous);
+      setError(caught instanceof Error ? caught.message : '行动步骤更新失败');
     } finally {
       setSyncing(false);
     }
@@ -138,11 +148,10 @@ function ActionCard({
 
           <div className="space-y-1">
             {action.steps.map((step, i) => {
-              const done = step.startsWith('✓');
-              const label = done ? step.slice(1) : step;
+              const done = step.completed;
               return (
                 <button
-                  key={i}
+                  key={step.id}
                   onClick={(e) => { e.stopPropagation(); toggleStep(i); }}
                   className={`w-full flex items-center gap-3 px-3 py-2 rounded-lg text-left transition-all ${
                     done ? 'bg-success-subtle text-tertiary' : 'hover:bg-surface-1/50 text-tertiary hover:text-primary'
@@ -153,7 +162,7 @@ function ActionCard({
                   }`}>
                     {done && <Check className="w-3 h-3 text-canvas" />}
                   </div>
-                  <span className={`font-body text-xs ${done ? 'line-through opacity-60' : ''}`}>{label}</span>
+                  <span className={`font-body text-xs ${done ? 'line-through opacity-60' : ''}`}>{step.label}</span>
                 </button>
               );
             })}

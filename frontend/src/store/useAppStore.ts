@@ -7,24 +7,8 @@ export interface FileInfo {
   col_count: number;
   file_size: number;
   columns: string[];
-  preview_rows: string[][];
+  preview_rows?: string[][];
 }
-
-export interface ChartData {
-  dashboard?: string;
-  pie?: string;
-  line?: string;
-  bar?: string;
-  scatter?: string;
-}
-
-export interface ChartMetaEntry {
-  status: 'generated' | 'skipped';
-  reason?: string;
-  fallback?: boolean;
-}
-
-export type ChartsMeta = Record<string, ChartMetaEntry>;
 
 // 原始数据（用于ECharts交互式图表）
 export interface RawDataRow {
@@ -39,11 +23,13 @@ export interface Dataset {
   file_id: string;
   file_name: string;
   row_count: number;
-  truncated?: boolean;
+  col_count: number;
+  file_size: number;
   columns: string[];
-  column_types?: ColumnTypes;
-  data: RawDataRow[];
-  error?: string;
+  column_types: ColumnTypes;
+  status: 'uploading' | 'ready' | 'processing' | 'failed';
+  created_at: string;
+  summary?: string;
 }
 
 // 图表配置
@@ -93,11 +79,18 @@ export interface ActionPlan {
   deadline: string;
   measurable_kpi: string;
   priority: 'high' | 'medium' | 'low';
-  steps: string[];
+  steps: ActionStep[];
   created_at: string;
   updated_at?: string;
   status: 'pending' | 'in_progress' | 'completed';
   progress: number;
+  revision: number;
+}
+
+export interface ActionStep {
+  id: string;
+  label: string;
+  completed: boolean;
 }
 
 export interface AiAnalysis {
@@ -111,8 +104,6 @@ export interface AiAnalysis {
 interface AppState {
   file: File | null;
   fileInfo: FileInfo | null;
-  charts: ChartData | null;
-  chartsMeta: ChartsMeta | null;
   insights: Insights | null;
   aiAnalysis: AiAnalysis | null;
   actions: ActionPlan[];
@@ -126,8 +117,6 @@ interface AppState {
   filteredRowCount: number;
   setFile: (file: File | null) => void;
   setFileInfo: (info: FileInfo | null) => void;
-  setCharts: (charts: ChartData | null) => void;
-  setChartsMeta: (meta: ChartsMeta | null) => void;
   setInsights: (insights: Insights | null) => void;
   setAiAnalysis: (analysis: AiAnalysis | null) => void;
   setActions: (actions: ActionPlan[]) => void;
@@ -143,8 +132,6 @@ interface AppState {
 export const useAppStore = create<AppState>((set) => ({
   file: null,
   fileInfo: null,
-  charts: null,
-  chartsMeta: null,
   insights: null,
   aiAnalysis: null,
   actions: [],
@@ -157,8 +144,6 @@ export const useAppStore = create<AppState>((set) => ({
   filteredRowCount: 0,
   setFile: (file) => set({ file, error: null }),
   setFileInfo: (info) => set({ fileInfo: info }),
-  setCharts: (charts) => set({ charts }),
-  setChartsMeta: (chartsMeta) => set({ chartsMeta }),
   setInsights: (insights) => set({ insights }),
   setAiAnalysis: (aiAnalysis) => set({ aiAnalysis }),
   setActions: (actions) => set({ actions }),
@@ -181,8 +166,6 @@ export const useAppStore = create<AppState>((set) => ({
   reset: () => set({
     file: null,
     fileInfo: null,
-    charts: null,
-    chartsMeta: null,
     insights: null,
     aiAnalysis: null,
     actions: [],
