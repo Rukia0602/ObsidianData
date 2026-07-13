@@ -1,4 +1,4 @@
-import { useEffect, useState, useRef } from 'react';
+import { useEffect, useState } from 'react';
 import { TrendingUp, Award, Target, Zap, BarChart3, Activity } from 'lucide-react';
 
 interface InsightPanelProps {

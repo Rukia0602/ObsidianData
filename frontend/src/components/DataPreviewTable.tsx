@@ -8,6 +8,7 @@ import { buildApiFilters, hasActiveFilters } from '@/lib/dataFilters';
 import type { DataFilterState } from '@/components/DataFilterPanel';
 import type { ColumnTypes, RawDataRow } from '@/store/useAppStore';
 import { cn } from '@/lib/utils';
+import { useApiClient } from '@/auth/apiContext';
 
 const PAGE_SIZE = 50;
 const ROW_HEIGHT = 28;
@@ -28,6 +29,7 @@ export default function DataPreviewTable({
   totalRows,
   activeFilters,
 }: Props) {
+  const apiClient = useApiClient();
   const [page, setPage] = useState(0);
   const [rows, setRows] = useState<RawDataRow[]>([]);
   const [pageRowCount, setPageRowCount] = useState(0);
@@ -53,13 +55,13 @@ export default function DataPreviewTable({
 
     try {
       const res = hasActiveFilters(filters)
-        ? await filterData(fileId, {
+        ? await filterData(apiClient, fileId, {
             filters: buildApiFilters(filters),
             offset,
             limit: PAGE_SIZE,
             ...sortParams,
           })
-        : await fetchRawData(fileId, { offset, limit: PAGE_SIZE, ...sortParams });
+        : await fetchRawData(apiClient, fileId, { offset, limit: PAGE_SIZE, ...sortParams });
 
       if (requestId !== requestRef.current) return;
       if (res.success && res.data) {
@@ -72,7 +74,7 @@ export default function DataPreviewTable({
     } finally {
       if (requestId === requestRef.current) setLoading(false);
     }
-  }, [fileId]);
+  }, [apiClient, fileId]);
 
   useEffect(() => {
     setPage(0);

@@ -1,33 +1,22 @@
-import os
-
 from fastapi import FastAPI
-from fastapi.middleware.cors import CORSMiddleware
-from fastapi.staticfiles import StaticFiles
+from fastapi.exceptions import RequestValidationError
+from starlette.exceptions import HTTPException
 
-from app.config import CHARTS_DIR, ENV, FRONTEND_DIST
-from app.routers import actions, analyze, charts, data, process, upload
+from app.errors import (
+    APIError,
+    api_error_handler,
+    http_error_handler,
+    unhandled_error_handler,
+    validation_error_handler,
+)
+from app.routers.datasets import router
 
 app = FastAPI(
     title="ObsidianData API",
-    description="黑曜数据 — CSV/Excel 规则引擎洞察平台",
+    description="CSV/Excel rule-based analytics API",
 )
-
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
-
-app.include_router(upload.router, prefix="/api", tags=["upload"])
-app.include_router(charts.router, prefix="/api", tags=["charts"])
-app.include_router(analyze.router, prefix="/api", tags=["analyze"])
-app.include_router(process.router, prefix="/api", tags=["process"])
-app.include_router(actions.router, prefix="/api", tags=["actions"])
-app.include_router(data.router, prefix="/api", tags=["data"])
-
-app.mount("/charts", StaticFiles(directory=CHARTS_DIR), name="charts")
-
-if ENV == "production" and os.path.isdir(FRONTEND_DIST):
-    app.mount("/", StaticFiles(directory=FRONTEND_DIST, html=True), name="spa")
+app.add_exception_handler(APIError, api_error_handler)
+app.add_exception_handler(RequestValidationError, validation_error_handler)
+app.add_exception_handler(HTTPException, http_error_handler)
+app.add_exception_handler(Exception, unhandled_error_handler)
+app.include_router(router)

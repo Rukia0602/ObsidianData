@@ -9,8 +9,11 @@ export const BRAND_DESCRIPTION =
 export const BRAND_STORAGE_PREFIX = 'obsidian';
 
 export const STORAGE_KEYS = {
+  activeDataset: `${BRAND_STORAGE_PREFIX}:active_dataset`,
   activeSession: `${BRAND_STORAGE_PREFIX}:active_session`,
   activeSessionLegacy: 'active_session',
+  dashboardLayoutPrefix: `${BRAND_STORAGE_PREFIX}:dashboard_layout`,
+  dashboardLayoutLegacyPrefix: 'dashboard_layout:',
   dashboardLayout: (fileId: string) => `${BRAND_STORAGE_PREFIX}:dashboard_layout:${fileId}`,
   dashboardLayoutLegacy: (fileId: string) => `dashboard_layout:${fileId}`,
   introSeen: `${BRAND_STORAGE_PREFIX}:intro_seen`,

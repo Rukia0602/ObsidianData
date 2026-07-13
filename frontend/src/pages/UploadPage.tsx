@@ -1,138 +1,62 @@
 import { useNavigate } from 'react-router-dom';
 import AnalysisHistoryPanel from '@/components/AnalysisHistoryPanel';
 import FileDrop from '@/components/FileDrop';
-import { addAnalysisRecord } from '@/lib/analysisHistory';
-import { processData, syncActionPlans } from '@/lib/api';
+import { createSampleDataset, processData } from '@/lib/api';
 import { BRAND_NAME, BRAND_TAGLINE } from '@/lib/brand';
-import { saveActiveSession, type ActiveSession } from '@/lib/sessionStorage';
+import { saveActiveDatasetId } from '@/lib/sessionStorage';
 import { useAppStore } from '@/store/useAppStore';
-import type { ActionPlan, FileInfo, ChartData, ChartsMeta, AiAnalysis, Insights } from '@/store/useAppStore';
+import type { FileInfo } from '@/store/useAppStore';
 import { ArrowRight, Database, Sparkles, Activity, AlertCircle } from 'lucide-react';
+import { useApiClient } from '@/auth/apiContext';
 
 export default function UploadPage() {
   const navigate = useNavigate();
-  const { fileInfo, loading, error, setLoading, setCharts, setChartsMeta, setInsights, setError, setFileInfo, setAiAnalysis, setActions } = useAppStore();
+  const apiClient = useApiClient();
+  const {
+    fileInfo, loading, error, setLoading, setInsights, setError,
+    setFileInfo, setAiAnalysis, setActions,
+  } = useAppStore();
 
-  const normalizeActions = (plans: ActionPlan[]) =>
-    plans.map((p) => ({ ...p, status: p.status ?? 'pending', progress: p.progress ?? 0 }));
+  const runAnalysis = async (info: FileInfo) => {
+    setLoading(true);
+    setError(null);
+    try {
+      const result = await processData(apiClient, info.file_id);
+      if (!result.analysis) {
+        throw new Error('处理结果缺少分析数据');
+      }
 
-  const persistSession = (
-    info: FileInfo,
-    chartData: ChartData,
-    meta: ChartsMeta | null,
-    analysis: AiAnalysis | null,
-    insightData: Insights | null,
-  ): ActiveSession => {
-    const session: ActiveSession = {
-      fileInfo: info,
-      charts: chartData,
-      chartsMeta: meta,
-      aiAnalysis: analysis,
-      insights: insightData,
-    };
-    saveActiveSession(session);
-    addAnalysisRecord(session, info, analysis);
-    return session;
-  };
-
-  const syncAndSetActions = async (fileId: string, plans: ActionPlan[]) => {
-    const normalized = normalizeActions(plans);
-    const syncRes = await syncActionPlans(fileId, normalized);
-    if (syncRes.success && syncRes.actions) {
-      setActions(syncRes.actions);
-    } else {
-      setActions(normalized);
+      setFileInfo(result.file_info ?? info);
+      setInsights(result.insights ?? null);
+      setAiAnalysis(result.analysis);
+      setActions(result.actions ?? result.analysis.action_plans ?? []);
+      saveActiveDatasetId(info.file_id);
+      navigate('/dashboard');
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : '洞察分析失败');
+    } finally {
+      setLoading(false);
     }
   };
 
   const handleGenerate = async (fileId: string) => {
-    setLoading(true);
-    setError(null);
-    try {
-      const result = await processData(fileId);
-
-      let chartsResult: ChartData | null = null;
-      let metaResult: ChartsMeta | null = null;
-      let insightsResult: Insights | null = null;
-      let analysisResult: AiAnalysis | null = null;
-
-      if (result.success) {
-        if (result.charts) {
-          chartsResult = result.charts;
-          metaResult = result.charts_meta ?? null;
-          insightsResult = result.insights ?? null;
-          setCharts(chartsResult);
-          setChartsMeta(metaResult);
-          setInsights(insightsResult);
-        }
-        if (result.analysis) {
-          analysisResult = result.analysis;
-          setAiAnalysis(analysisResult);
-          if (analysisResult.action_plans.length > 0) {
-            await syncAndSetActions(fileId, analysisResult.action_plans);
-          }
-        }
-        const info = useAppStore.getState().fileInfo;
-        if (info && chartsResult && analysisResult) {
-          persistSession(info, chartsResult, metaResult, analysisResult, insightsResult);
-          navigate('/dashboard');
-        } else {
-          setError('处理结果不完整，请重试');
-        }
-      } else {
-        setError(result.error || '洞察分析失败');
-      }
-    } catch {
-      setError('网络请求失败，请检查后端服务');
-    } finally {
-      setLoading(false);
+    const info = useAppStore.getState().fileInfo;
+    if (!info || info.file_id !== fileId) {
+      setError('数据集上下文已失效，请重新上传');
+      return;
     }
+    await runAnalysis(info);
   };
 
   const handleSample = async () => {
     setLoading(true);
     setError(null);
     try {
-      const result = await processData('sample');
-
-      let sampleInfo: FileInfo | null = null;
-      let chartsResult: ChartData | null = null;
-      let metaResult: ChartsMeta | null = null;
-      let insightsResult: Insights | null = null;
-      let analysisResult: AiAnalysis | null = null;
-
-      if (result.success) {
-        if (result.file_info) {
-          sampleInfo = result.file_info;
-          setFileInfo(sampleInfo);
-        }
-        if (result.charts) {
-          chartsResult = result.charts;
-          metaResult = result.charts_meta ?? null;
-          insightsResult = result.insights ?? null;
-          setCharts(chartsResult);
-          setChartsMeta(metaResult);
-          setInsights(insightsResult);
-        }
-        if (result.analysis) {
-          analysisResult = result.analysis;
-          setAiAnalysis(analysisResult);
-          if (analysisResult.action_plans.length > 0) {
-            await syncAndSetActions('sample', analysisResult.action_plans);
-          }
-        }
-        if (sampleInfo && chartsResult && analysisResult) {
-          persistSession(sampleInfo, chartsResult, metaResult, analysisResult, insightsResult);
-          navigate('/dashboard');
-        } else {
-          setError('处理结果不完整，请重试');
-        }
-      } else {
-        setError(result.error || '示例数据处理失败');
-      }
-    } catch {
-      setError('网络请求失败，请检查后端服务');
-    } finally {
+      const sample = await createSampleDataset(apiClient);
+      setFileInfo(sample);
+      await runAnalysis(sample);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : '示例数据处理失败');
       setLoading(false);
     }
   };

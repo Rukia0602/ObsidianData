@@ -1,32 +1,12 @@
 import pandas as pd
 import numpy as np
-import os
-import json
 import uuid
 import datetime
 from collections import defaultdict
 
-from app.config import ACTIONS_FILE
 
-
-def _load_actions():
-    if not os.path.exists(ACTIONS_FILE):
-        return {}
-    with open(ACTIONS_FILE, 'r', encoding='utf-8') as f:
-        return json.load(f)
-
-
-def _save_actions(actions):
-    with open(ACTIONS_FILE, 'w', encoding='utf-8') as f:
-        json.dump(actions, f, ensure_ascii=False, indent=2)
-
-
-def analyze(file_path=None, df=None):
-    if df is None:
-        if not file_path:
-            raise ValueError('需要提供 file_path 或 df')
-        from app.services.data_api import load_dataframe
-        df = load_dataframe(file_path)
+def analyze(df: pd.DataFrame):
+    df = df.copy(deep=True)
     total_rows = len(df)
 
     numeric_cols = df.select_dtypes(include=['int64', 'float64']).columns.tolist()
@@ -359,72 +339,6 @@ def analyze(file_path=None, df=None):
         'action_plans': action_plans,
         'generated_at': datetime.datetime.now().isoformat(),
     }
-
-
-def get_all_actions():
-    return _load_actions()
-
-
-def bulk_create_actions(session_id, plans):
-    """一次读-改-写批量创建行动计划，保留 plan 中已有 id。"""
-    actions = _load_actions()
-    now = datetime.datetime.now().isoformat()
-    created = []
-    for plan in plans:
-        action = dict(plan)
-        if not action.get('id'):
-            action['id'] = str(uuid.uuid4())[:8]
-        action.setdefault('status', 'pending')
-        action.setdefault('progress', 0)
-        action.setdefault('created_at', now)
-        action['updated_at'] = now
-        created.append(action)
-    actions[session_id] = created
-    _save_actions(actions)
-    return created
-
-
-def create_action(session_id, action):
-    actions = _load_actions()
-    aid = str(uuid.uuid4())[:8]
-    now = datetime.datetime.now().isoformat()
-    action['id'] = aid
-    action['created_at'] = now
-    action['updated_at'] = now
-    action['status'] = 'pending'
-    action['progress'] = 0
-    if session_id not in actions:
-        actions[session_id] = []
-    actions[session_id].append(action)
-    _save_actions(actions)
-    return action
-
-
-def update_action(session_id, action_id, updates):
-    actions = _load_actions()
-    if session_id not in actions:
-        return None
-    for a in actions[session_id]:
-        if a['id'] == action_id:
-            a.update(updates)
-            a['updated_at'] = datetime.datetime.now().isoformat()
-            completed = sum(1 for s in a.get('steps', []) if s.startswith('✓'))
-            total = len(a.get('steps', []))
-            a['progress'] = round(completed / total * 100) if total > 0 else 0
-            if a['progress'] >= 100:
-                a['status'] = 'completed'
-            _save_actions(actions)
-            return a
-    return None
-
-
-def delete_action(session_id, action_id):
-    actions = _load_actions()
-    if session_id not in actions:
-        return False
-    actions[session_id] = [a for a in actions[session_id] if a['id'] != action_id]
-    _save_actions(actions)
-    return True
 
 
 # ============================================================

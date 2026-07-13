@@ -1,0 +1,15 @@
+.git/
+.env*
+**/node_modules/
+frontend/dist/
+frontend/.output/
+frontend/coverage/
+backend/.pytest_cache/
+backend/.venv/
+backend/.vercel/
+backend/build/
+backend/*.egg-info/
+backend/tests/
+backend/uploads/
+backend/charts/
+backend/actions.json

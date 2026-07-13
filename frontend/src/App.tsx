@@ -1,10 +1,29 @@
 import { useState, useEffect } from "react";
-import { BrowserRouter as Router, Routes, Route } from "react-router-dom";
+import { BrowserRouter as Router, Routes, Route, Outlet } from "react-router-dom";
 import UploadPage from "@/pages/UploadPage";
 import DashboardPage from "@/pages/DashboardPage";
+import SignInPage from "@/pages/SignInPage";
+import SignUpPage from "@/pages/SignUpPage";
 import Navbar from "@/components/Navbar";
 import IntroLoader from "@/components/IntroLoader";
 import { STORAGE_KEYS } from "@/lib/brand";
+import { ApiProvider } from "@/auth/ApiProvider";
+import ProtectedRoute from "@/auth/ProtectedRoute";
+
+function AuthenticatedShell({ showIntro, onIntroComplete }: {
+  showIntro: boolean;
+  onIntroComplete: () => void;
+}) {
+  return (
+    <ApiProvider>
+      {showIntro && <IntroLoader onComplete={onIntroComplete} />}
+      <div className="no-print">
+        <Navbar />
+      </div>
+      <Outlet />
+    </ApiProvider>
+  );
+}
 
 export default function App() {
   const [showIntro, setShowIntro] = useState(false);
@@ -26,13 +45,20 @@ export default function App() {
 
   return (
     <Router>
-      {showIntro && <IntroLoader onComplete={handleIntroComplete} />}
-      <div className="no-print">
-        <Navbar />
-      </div>
       <Routes>
-        <Route path="/" element={<UploadPage />} />
-        <Route path="/dashboard" element={<DashboardPage />} />
+        <Route path="/sign-in/*" element={<SignInPage />} />
+        <Route path="/sign-up/*" element={<SignUpPage />} />
+        <Route element={<ProtectedRoute />}>
+          <Route element={(
+            <AuthenticatedShell
+              showIntro={showIntro}
+              onIntroComplete={handleIntroComplete}
+            />
+          )}>
+            <Route path="/" element={<UploadPage />} />
+            <Route path="/dashboard" element={<DashboardPage />} />
+          </Route>
+        </Route>
       </Routes>
     </Router>
   );

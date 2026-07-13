@@ -1,19 +1,28 @@
 import { useEffect, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
+import { UserButton } from '@clerk/clerk-react';
 import { BarChart3, ArrowLeft } from 'lucide-react';
 import BrandWordmark from '@/components/BrandWordmark';
 import { BRAND_TAGLINE } from '@/lib/brand';
-import { loadSample } from '@/lib/api';
+import { healthCheck } from '@/lib/api';
+import { clearActiveSession } from '@/lib/sessionStorage';
 import { useAppStore } from '@/store/useAppStore';
+import { useApiClient } from '@/auth/apiContext';
 
 export default function Navbar() {
   const location = useLocation();
+  const apiClient = useApiClient();
   const reset = useAppStore((s) => s.reset);
   const [backendOk, setBackendOk] = useState<boolean | null>(null);
 
+  const resetAnalysis = () => {
+    clearActiveSession();
+    reset();
+  };
+
   useEffect(() => {
     let cancelled = false;
-    loadSample()
+    healthCheck(apiClient)
       .then((res) => {
         if (!cancelled) setBackendOk(res.success);
       })
@@ -21,12 +30,12 @@ export default function Navbar() {
         if (!cancelled) setBackendOk(false);
       });
     return () => { cancelled = true; };
-  }, []);
+  }, [apiClient]);
 
   return (
     <nav className="fixed top-0 left-0 right-0 z-50 bg-surface-1/95 backdrop-blur-sm border-b border-subtle">
       <div className="mx-auto max-w-7xl px-6 h-16 flex items-center justify-between">
-        <Link to="/" className="flex items-center gap-3 group" onClick={reset}>
+        <Link to="/" className="flex items-center gap-3 group" onClick={resetAnalysis}>
           {/* Electric-purple logo mark — Obsidian brand accent */}
           <div className="w-8 h-8 rounded-lg bg-accent flex items-center justify-center transition-all group-hover:scale-105 group-hover:shadow-[0_0_12px_rgba(168,85,247,0.5)]">
             <BarChart3 className="w-4 h-4 text-white" strokeWidth={2.2} />
@@ -43,7 +52,7 @@ export default function Navbar() {
           {location.pathname === '/dashboard' && (
             <Link
               to="/"
-              onClick={reset}
+              onClick={resetAnalysis}
               className="btn-secondary text-xs"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
@@ -82,6 +91,7 @@ export default function Navbar() {
               {backendOk === false ? '后端未连接' : backendOk === true ? '系统就绪' : '检测中…'}
             </span>
           </div>
+          <UserButton />
         </div>
       </div>
     </nav>

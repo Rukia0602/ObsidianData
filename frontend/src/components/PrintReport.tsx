@@ -1,13 +1,11 @@
 import { BRAND_NAME, BRAND_TAGLINE } from '@/lib/brand';
-import { useAppStore, type ChartData } from '@/store/useAppStore';
+import { useAppStore } from '@/store/useAppStore';
 
-const CHART_LABELS: Record<keyof ChartData, string> = {
-  dashboard: '综合看板',
-  pie: '饼图',
-  line: '折线图',
-  bar: '柱状图',
-  scatter: '散点图',
-};
+export interface ReportChart {
+  id: string;
+  title: string;
+  dataUrl: string;
+}
 
 const priorityLabels: Record<string, string> = {
   high: '高优先',
@@ -21,13 +19,8 @@ const statusLabels: Record<string, string> = {
   completed: '已完成',
 };
 
-export default function PrintReport() {
-  const { fileInfo, aiAnalysis, insights, charts, actions } = useAppStore();
-
-  const chartEntries = charts
-    ? (Object.entries(charts) as [keyof ChartData, string | undefined][])
-        .filter((entry): entry is [keyof ChartData, string] => Boolean(entry[1]))
-    : [];
+export default function PrintReport({ charts }: { charts: ReportChart[] }) {
+  const { fileInfo, aiAnalysis, insights, actions } = useAppStore();
 
   const topInsights = insights
     ? Object.entries(insights).slice(0, 6)
@@ -88,14 +81,14 @@ export default function PrintReport() {
         </section>
       )}
 
-      {chartEntries.length > 0 && (
+      {charts.length > 0 && (
         <section className="print-report__section">
           <h2 className="print-report__section-title">图表</h2>
           <div className="print-report__charts">
-            {chartEntries.map(([key, url]) => (
-              <div key={key} className="print-report__chart-item">
-                <img src={url} alt={CHART_LABELS[key]} />
-                <p className="print-report__chart-caption">{CHART_LABELS[key]}</p>
+            {charts.map(chart => (
+              <div key={chart.id} className="print-report__chart-item">
+                <img src={chart.dataUrl} alt={chart.title} />
+                <p className="print-report__chart-caption">{chart.title}</p>
               </div>
             ))}
           </div>
@@ -117,8 +110,8 @@ export default function PrintReport() {
               <p className="print-report__finding-content">{action.description}</p>
               <p className="print-report__action-meta">KPI：{action.measurable_kpi}</p>
               <ol className="print-report__steps">
-                {action.steps.map((step, i) => (
-                  <li key={i}>{step.startsWith('✓') ? step.slice(1) : step}</li>
+                {action.steps.map(step => (
+                  <li key={step.id}>{step.label}</li>
                 ))}
               </ol>
             </div>

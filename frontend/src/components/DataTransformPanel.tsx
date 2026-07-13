@@ -2,12 +2,14 @@
  * 数据透视 & 计算列面板
  */
 import { useState } from 'react';
-import { Grid3x3, Calculator, Plus, X } from 'lucide-react';
+import { Grid3x3, Calculator, Plus } from 'lucide-react';
 import { calculateColumn, pivotData } from '@/lib/api';
-import { useAppStore } from '@/store/useAppStore';
+import { useAppStore, type ColumnTypes } from '@/store/useAppStore';
 import { cn } from '@/lib/utils';
+import { useApiClient } from '@/auth/apiContext';
 
 export default function DataTransformPanel() {
+  const apiClient = useApiClient();
   const { fileInfo, columnTypes, setRawData, setColumnTypes } = useAppStore();
   const [mode, setMode] = useState<'pivot' | 'calc'>('pivot');
 
@@ -30,22 +32,22 @@ export default function DataTransformPanel() {
     setPivotError('');
     if (!fileInfo || !pivIndex || !pivColumns || !pivValues) return;
     try {
-      const data = await pivotData(fileInfo.file_id, {
+      const data = await pivotData(apiClient, fileInfo.file_id, {
         index: pivIndex, columns: pivColumns, values: pivValues, aggfunc: pivAgg,
       });
       if (data.success && data.data && data.columns) {
         setRawData(data.data, data.row_count);
-        const newTypes: Record<string, string> = {};
+        const newTypes: ColumnTypes = {};
         data.columns.forEach((c: string) => {
           const sample = data.data[0]?.[c];
           newTypes[c] = typeof sample === 'number' ? 'numeric' : 'category';
         });
-        setColumnTypes(newTypes as any);
+        setColumnTypes(newTypes);
       } else {
         setPivotError(data.error || '透视失败');
       }
-    } catch {
-      setPivotError('请求失败');
+    } catch (caught) {
+      setPivotError(caught instanceof Error ? caught.message : '透视请求失败');
     }
   };
 
@@ -53,7 +55,7 @@ export default function DataTransformPanel() {
     setCalcError('');
     if (!fileInfo || !calcName || !calcFormula) return;
     try {
-      const data = await calculateColumn(fileInfo.file_id, {
+      const data = await calculateColumn(apiClient, fileInfo.file_id, {
         name: calcName, formula: calcFormula,
       });
       if (data.success && data.data && data.column_types) {
@@ -64,8 +66,8 @@ export default function DataTransformPanel() {
       } else {
         setCalcError(data.error);
       }
-    } catch (e) {
-      setCalcError('请求失败');
+    } catch (caught) {
+      setCalcError(caught instanceof Error ? caught.message : '计算请求失败');
     }
   };
 

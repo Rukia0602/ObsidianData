@@ -40,8 +40,6 @@ def _safe_eval_formula(formula: str, namespace: dict) -> Any:
             if isinstance(node.value, (int, float)):
                 return node.value
             raise ValueError('只允许数字常量')
-        if isinstance(node, ast.Num):
-            return node.n
         if isinstance(node, ast.Name):
             if node.id not in namespace:
                 raise ValueError(f'未知列名: {node.id}')
@@ -67,9 +65,9 @@ def _read_csv_safe(path: str) -> pd.DataFrame:
         try:
             df = pd.read_csv(path, encoding=enc)
             return _try_convert_numeric(df)
-        except (UnicodeDecodeError, Exception):
+        except UnicodeDecodeError:
             continue
-    df = pd.read_csv(path, encoding='utf-8', errors='replace')
+    df = pd.read_csv(path, encoding='utf-8', encoding_errors='replace')
     return _try_convert_numeric(df)
 
 
@@ -150,49 +148,11 @@ def _read_data_safe(path: str) -> pd.DataFrame:
     return _read_csv_safe(path)
 
 
-_DF_CACHE: dict[tuple, pd.DataFrame] = {}
-_DF_CACHE_ORDER: list[tuple] = []
-_DF_CACHE_MAX = 16
-
-
-def clear_dataframe_cache():
-    """清空 DataFrame 缓存（测试或热重载时使用）。"""
-    _DF_CACHE.clear()
-    _DF_CACHE_ORDER.clear()
-
-
 def load_dataframe(path: str) -> pd.DataFrame:
-    """带 LRU 缓存的 DataFrame 加载，key = (abspath, mtime, size)。"""
+    """Load a request-scoped materialized dataset without global retention."""
     if not os.path.exists(path):
         raise FileNotFoundError(path)
-    abspath = os.path.abspath(path)
-    stat = os.stat(abspath)
-    key = (abspath, stat.st_mtime_ns, stat.st_size)
-    cached = _DF_CACHE.get(key)
-    if cached is not None:
-        return cached
-    df = _read_data_safe(abspath)
-    _DF_CACHE[key] = df
-    _DF_CACHE_ORDER.append(key)
-    if len(_DF_CACHE_ORDER) > _DF_CACHE_MAX:
-        oldest = _DF_CACHE_ORDER.pop(0)
-        _DF_CACHE.pop(oldest, None)
-    return df
-
-
-def resolve_data_path(file_id: str, upload_dir: str, sample_file: str) -> str | None:
-    if file_id == "sample":
-        return sample_file if os.path.exists(sample_file) else None
-    return find_upload_file(upload_dir, file_id)
-
-
-def find_upload_file(upload_dir: str, file_id: str) -> str | None:
-    """在uploads目录中查找file_id对应的文件(扩展名不固定)"""
-    for ext in ['.csv', '.xlsx', '.xls']:
-        path = os.path.join(upload_dir, f'{file_id}{ext}')
-        if os.path.exists(path):
-            return path
-    return None
+    return _read_data_safe(os.path.abspath(path))
 
 
 def _sanitize_json_value(val):
@@ -456,6 +416,10 @@ def _numeric_series(df: pd.DataFrame, col: str) -> pd.Series:
     return pd.to_numeric(df[col], errors='coerce')
 
 
+def _category_series(series: pd.Series) -> pd.Series:
+    return series.map(lambda value: '(empty)' if pd.isna(value) else str(value))
+
+
 def build_chart_series(df: pd.DataFrame, config: dict, max_points: int = MAX_CHART_POINTS) -> dict:
     """服务端图表序列构建，减轻前端大数据聚合压力。"""
     chart_type = config.get('type', 'bar')
@@ -475,6 +439,7 @@ def build_chart_series(df: pd.DataFrame, config: dict, max_points: int = MAX_CHA
             return {'ready': False, 'reason': '所选 Y 轴列无效'}
 
         work = df[[x_col] + valid_y].copy()
+        work[x_col] = _category_series(work[x_col])
         for col in valid_y:
             work[col] = _numeric_series(work, col)
 
@@ -506,6 +471,7 @@ def build_chart_series(df: pd.DataFrame, config: dict, max_points: int = MAX_CHA
         if y_col not in df.columns:
             return {'ready': False, 'reason': '所选 Y 轴列无效'}
         work = df[[x_col, y_col]].copy()
+        work[x_col] = _category_series(work[x_col])
         work[y_col] = _numeric_series(work, y_col)
         grouped = work.groupby(x_col, dropna=False)[y_col].agg(pandas_agg)
         x_raw = [str(k) for k in grouped.index.tolist()]
