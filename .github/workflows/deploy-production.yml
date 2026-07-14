@@ -50,19 +50,11 @@ jobs:
         with:
           ref: ${{ github.event.workflow_run.head_sha || github.sha }}
 
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: latest
-
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
           cache: pip
           cache-dependency-path: backend/pyproject.toml
-
-      - uses: astral-sh/setup-uv@v8.3.2
-        with:
-          version: "0.11.28"
 
       - name: Install Vercel CLI
         run: npm install --global vercel@55.0.0
@@ -89,18 +81,49 @@ jobs:
           export DATABASE_URL
           python -m alembic -c backend/alembic.ini upgrade head
 
-      - name: Build with production environment
-        run: vercel build --prod --token="$VERCEL_TOKEN"
-
-      - name: Deploy verified build
+      - name: Deploy source with Vercel Services
         id: deploy
         shell: bash
         run: |
           set -euo pipefail
-          deployment_url="$(vercel deploy --prebuilt --prod --token="$VERCEL_TOKEN")"
+          deployment_url="$(vercel deploy --prod --yes --token="$VERCEL_TOKEN")"
           echo "url=${deployment_url}" >> "$GITHUB_OUTPUT"
           {
             echo "### Production deployment"
             echo "- URL: ${deployment_url}"
             echo "- Commit: ${{ github.event.workflow_run.head_sha || github.sha }}"
           } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Verify production routes
+        shell: bash
+        run: |
+          set -euo pipefail
+          base_url="https://data.iloveprc.com"
+
+          check_get() {
+            local expected="$1"
+            local path="$2"
+            local actual
+            actual="$(curl --silent --show-error --location --output /dev/null \
+              --write-out "%{http_code}" "${base_url}${path}")"
+            if [ "$actual" != "$expected" ]; then
+              echo "::error::GET ${path} returned ${actual}; expected ${expected}"
+              return 1
+            fi
+          }
+
+          check_get 200 "/"
+          check_get 200 "/dashboard"
+          check_get 200 "/api/health"
+          check_get 401 "/api/datasets"
+
+          blob_status="$(curl --silent --show-error --location --output /dev/null \
+            --write-out "%{http_code}" --request POST \
+            --header "Content-Type: application/json" --data '{}' \
+            "${base_url}/api/blob-upload")"
+          if [ "$blob_status" != "400" ] && [ "$blob_status" != "401" ]; then
+            echo "::error::POST /api/blob-upload returned ${blob_status}; expected 400 or 401"
+            exit 1
+          fi
+
+          echo "- Smoke checks: passed" >> "$GITHUB_STEP_SUMMARY"
