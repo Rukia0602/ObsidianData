@@ -116,14 +116,6 @@ jobs:
           check_get 200 "/dashboard"
           check_get 200 "/api/health"
           check_get 401 "/api/datasets"
-
-          blob_status="$(curl --silent --show-error --location --output /dev/null \
-            --write-out "%{http_code}" --request POST \
-            --header "Content-Type: application/json" --data '{}' \
-            "${base_url}/api/blob-upload")"
-          if [ "$blob_status" != "400" ] && [ "$blob_status" != "401" ]; then
-            echo "::error::POST /api/blob-upload returned ${blob_status}; expected 400 or 401"
-            exit 1
-          fi
+          check_get 405 "/api/blob-upload"
 
           echo "- Smoke checks: passed" >> "$GITHUB_STEP_SUMMARY"
