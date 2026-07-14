@@ -60,6 +60,10 @@ jobs:
           cache: pip
           cache-dependency-path: backend/pyproject.toml
 
+      - uses: astral-sh/setup-uv@v8
+        with:
+          version: "0.11.28"
+
       - name: Install Vercel CLI
         run: npm install --global vercel@55.0.0
 
